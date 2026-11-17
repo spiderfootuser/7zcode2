@@ -1,0 +1,23 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.14.37111.16 d17.14
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{888888A0-9F3D-457C-B088-3A5042F75D52}") = "SummerProjectPy3", "SummerProjectPy3\SummerProjectPy3.pyproj", "{1A3A9EE7-9E12-437B-BA05-0A89A51B3057}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{1A3A9EE7-9E12-437B-BA05-0A89A51B3057}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{1A3A9EE7-9E12-437B-BA05-0A89A51B3057}.Release|Any CPU.ActiveCfg = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ExtensibilityGlobals) = postSolution
+		SolutionGuid = {832E1A63-414E-477B-861F-4E7733E96849}
+	EndGlobalSection
+EndGlobal
