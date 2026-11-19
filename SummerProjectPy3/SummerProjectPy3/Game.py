@@ -1,4 +1,4 @@
-###THR-VER
+###THR-VER-NIGHT
 
 import math
 import pyglet
@@ -55,9 +55,7 @@ class Vector2D:
     def __tester__(self):
         return "Vector2D(" + str(self.x) + ", " + str(self.y) + ")"
 
-
 class Environment:
-
     def __init__(self, SCALE_RATIO=1000.0):
                     # SCALE_RATIO = how many real metres 1 world unit represents
                     # e.g SCALE_RATIO = 1000 means 1 world unit = 1000 real metres
@@ -92,6 +90,7 @@ class Environment:
         moon_mu = (moon_gravity_world * (moon_radius ** 2))
         moon_distance = (REAL_EARTH_MOON_DISTANCE/ self.SCALE_RATIO)
         moon_soi = 66_100_000 / self.SCALE_RATIO
+        moon_orbital_speed = math.sqrt(mu / moon_distance)
 
         self.earth = CelestialBody(
             name = "Earth",
@@ -105,14 +104,13 @@ class Environment:
         self.moon = CelestialBody(
             name="Moon",
             pos = Vector2D(moon_distance, 0.0),
+            vel=Vector2D(0.0, moon_orbital_speed),
             radius= moon_radius,
             mu= moon_mu,
-
             atmosphere_height=0.0,
             sea_level_density=0.0,
             scale_height=0.0,
             soi_radius=moon_soi,
-            colour=(180, 180, 180),
         )
 
     def world_to_real_distance(self, distance):
@@ -126,19 +124,7 @@ class Environment:
 
     def real_to_world_speed(self, speed):
         return speed / self.SCALE_RATIO
-
-    def __tester__(self):
-        return (
-            "Environment(scale_ratio="
-            + str(self.SCALE_RATIO)
-            + ", earth_radius="
-            + str(self.earth.radius)
-            + ", mu="
-            + str(self.earth.mu)
-            + ")"
-        )
-
-
+    
 class Vessel:
 
     def __init__(
@@ -148,7 +134,7 @@ class Vessel:
         mass=1000.0, #kg
         area=5.0, #m^2
         cd=0.5,
-        thrust_force=1500000.0, #N (old comment said kN but value was actually N -> only gave 3.5 m/s^2, not enough to beat gravity)
+        thrust_force=1500000.0, 
         height=20.0, #m, rough length of the rocket
     ):
         # sets up intial pos, mass & aerodynamics
@@ -164,9 +150,7 @@ class Vessel:
         self.height = float(height)  # m
         self.radius = float(height) / 4.0  # rough body radius for collision
         # orientation & propulsion
-        self.heading = (
-            math.pi / 2.0
-        )  # THIS USES RADIANS (0 = STRAIGHT-RIGHT) (pi / 2 STRAIGHT-UP)
+        self.heading = (math.pi / 2.0)  # THIS USES RADIANS (0 = STRAIGHT-RIGHT) (pi / 2 STRAIGHT-UP)
         self.thrust_force = float(thrust_force)  # thrust magnitude in N (real world)
         # basic flags
         self.is_grounded = True  # true if sitting on the surface
@@ -176,17 +160,7 @@ class Vessel:
         return Vector2D(
             math.cos(self.heading), math.sin(self.heading)
         )  # converts heading angle (RADIANS) into 2d direction
-
-    def __tester__(self):
-        return (
-            "Vpos ="
-            + self.pos.__tester__()
-            + " Vel = "
-            + self.vel.__tester__()
-            + " mass="
-            + str(self.mass)
-        )
-
+    pass
 
 class PhysicsEngine:
 
@@ -194,6 +168,10 @@ class PhysicsEngine:
         # initializes engine w/ scale dependant environment constraints
         self.env = environment
         self.bodies = []
+        self.sim_time = 0.0
+        self.moon_orbit_radius = (self.env.moon.pos - self.env.earth.pos).magnitude()
+        self.moon_orbital_speed = math.sqrt(self.env.earth.mu / self.moon_orbit_radius)
+        self.moon_angular_vel = self.moon_orbital_speed / self.moon_orbit_radius
 
     def add_body(self, body):
         # registers every vessel / object to be simulated. LAG SCALES WITH BODIES. Only to be used for decoupling in the future
@@ -201,11 +179,32 @@ class PhysicsEngine:
         self.bodies.append(body)
 
     def tick(self, dt):
-        for body in self.bodies:
-            distance_to_moon = (
-                body.pos - self.env.moon.pos
-            ).magnitude()
+        self.sim_time += dt
+        old_moon_pos = self.env.moon.pos
 
+        angle = self.moon_angular_vel * self.sim_time
+        self.env.moon.pos = Vector2D(
+            self.env.earth.pos.x + self.moon_orbit_radius * math.cos(angle),
+            self.env.earth.pos.y + self.moon_orbit_radius * math.sin(angle),
+        )
+        self.env.moon.vel = Vector2D(
+            -self.moon_orbital_speed * math.sin(angle),
+            self.moon_orbital_speed * math.cos(angle),
+        )
+        moon_delta = self.env.moon.pos - old_moon_pos
+
+
+        for body in self.bodies:
+            #fastpath for landed vessels so high warp stays glued to the surface
+            if body.is_grounded and not body.engine_on:
+                if (body.pos - old_moon_pos).magnitude() < self.env.moon.soi_radius:
+                    body.pos = body.pos + moon_delta
+                    body.vel = Vector2D(self.env.moon.vel.x, self.env.moon.vel.y)
+                else:
+                    body.vel = Vector2D(0.0, 0.0)
+                continue
+
+            distance_to_moon = (body.pos - self.env.moon.pos).magnitude()
             if distance_to_moon < self.env.moon.soi_radius:
                 primary_body = self.env.moon
             else:
@@ -213,6 +212,8 @@ class PhysicsEngine:
 
             # acceleration is cleared at every tick to be calculated
             body.acc = Vector2D(0.0, 0.0)
+
+            # GRAVITY#
 
             # GRAVITY#
 
@@ -303,43 +304,26 @@ class PhysicsEngine:
             if r_mag_new <= ground_radius:
                 radial_unit = r_vec_new.normalize()
                 body.pos = primary_body.pos + (radial_unit * ground_radius)
-                radial_vel = body.vel.dot(radial_unit)
+                rel_vel = body.vel - primary_body.vel
+                radial_vel = rel_vel.dot(radial_unit)
                 if radial_vel < 0.0:
-                    body.vel = body.vel - (radial_unit * radial_vel)
+                    rel_vel = rel_vel - (radial_unit * radial_vel)
+                    body.vel = primary_body.vel + rel_vel
                 body.is_grounded = not body.engine_on
                 if body.is_grounded:
-                    body.vel = Vector2D(0.0, 0.0)
-                else:
-                    body.is_grounded = False
-
+                    body.vel = Vector2D(primary_body.vel.x, primary_body.vel.y)
 
 class CelestialBody:
-    def __init__(
-    self,
-    name,
-    pos,
-    radius,
-    mu,
-    atmosphere_height=0.0,
-    sea_level_density=0.0,
-    scale_height=0.0,
-    colour=(255, 255, 255),
-    soi_radius = 0.0
-    ):
+    def __init__(self, name, pos, radius, mu, soi_radius=0.0, atmosphere_height=0.0, sea_level_density=0.0, scale_height=0.0, vel=None):
         self.name = name
         self.pos = pos
-
+        self.vel = vel if vel is not None else Vector2D(0.0, 0.0)
         self.radius = radius
         self.mu = mu
-
+        self.soi_radius = soi_radius
         self.atmosphere_height = atmosphere_height
         self.sea_level_density = sea_level_density
         self.scale_height = scale_height
-        self.soi_radius = soi_radius
-
-        self.colour = colour
-        pass
-
 
 class Camera:
 
@@ -372,9 +356,7 @@ class Camera:
 
         self.zoom = max(self.min_zoom, min(self.max_zoom, self.zoom))
 
-
 class Game:
-
     def __init__(self, window, env):
         self.window = window
         self.env = env
@@ -465,7 +447,17 @@ class Game:
         )
         self.moon_soi_shape.opacity = 40
 
-
+        # Moon orbital path (radius calculated once at startup)
+        self.moon_orbit_radius = (self.env.moon.pos - self.env.earth.pos).magnitude()
+        self.moon_orbit_shape = shapes.Arc(
+            x=0,
+            y=0,
+            radius=1,
+            segments=256,
+            color=(255, 255, 255),
+            batch=self.batch,
+        )
+        self.moon_orbit_shape.opacity = 160
         ##TRAJECTORY
 
         # how many points to project forward, and how many real seconds pass
@@ -538,7 +530,7 @@ class Game:
             # Test = True
 
         pos = self.vessel.pos - primary_body.pos
-        vel = self.vessel.vel
+        vel = self.vessel.vel - primary_body.vel
         mu = primary_body.mu
  
         r_vec = pos
@@ -598,19 +590,31 @@ class Game:
         else:
             primary_body = self.env.earth
             primary_name = "Earth"
+
+        dt = min(dt, 0.05)  # Stop lag spikes from snowballing into more ticks
         sim_dt = dt * self.time_warp
-        if self.time_warp < 10:
-            substep = 1 / 60
-        elif self.time_warp < 100:
-            substep = 1 / 10
-        elif self.time_warp < 1000:
-            substep = 1
+
+        if self.vessel.is_grounded and not self.vessel.engine_on:
+            #gounded vessel doesn't need tiny substeps
+            self.physics.tick(sim_dt)
         else:
-            substep = 10
-        while sim_dt > 0:
-            step = min(substep, sim_dt)
-            self.physics.tick(step)
-            sim_dt -= step
+            if self.time_warp < 10:
+                substep = 1 / 60
+            elif self.time_warp < 100:
+                substep = 1 / 10
+            elif self.time_warp < 1000:
+                substep = 1
+            else:
+                substep = 10
+
+            # Never run more than 100 physics ticks in a single frame
+            max_ticks_per_frame = 100
+            substep = max(substep, sim_dt / max_ticks_per_frame)
+
+            while sim_dt > 0:
+                step = min(substep, sim_dt)
+                self.physics.tick(step)
+                sim_dt -= step
 
 
         # controls
@@ -680,8 +684,19 @@ class Game:
         )
         self.moon_soi_shape.x = moon_sx
         self.moon_soi_shape.y = moon_sy
+
         self.moon_soi_shape.radius = screen_soi_radius
 
+        # Update Moon orbit ring (hidden when inside the Moon's SOI)
+        if primary_body == self.env.moon:
+            self.moon_orbit_shape.opacity = 0
+        else:
+            self.moon_orbit_shape.x = earth_sx
+            self.moon_orbit_shape.y = earth_sy
+            self.moon_orbit_shape.radius = max(
+                0.1, float(self.moon_orbit_radius * self.camera.zoom)
+            )
+            self.moon_orbit_shape.opacity = 160
 
         # Update the triangular rocket geometry. Its base is anchored at the
         # vessel position and its tip points along the vessel heading.
@@ -730,6 +745,7 @@ class Game:
         #orbit visibly stretches/reshapes in real time, not just on release
         trajectory_points = self.active_predictor()
         segment_count = len(trajectory_points) - 1
+        is_keplerian = self.active_predictor == self._predict_keplerian
 
         for i, line in enumerate(self.trajectory_lines):
             if i < segment_count:
@@ -741,18 +757,17 @@ class Game:
                 line.y = sy1
                 line.x2 = sx2
                 line.y2 = sy2
-                #fade the line out further into the future, makes it read
-                # as a prediction rather than something solid/certain
-                line.opacity = max(40, 220 - i)
+
+                if is_keplerian:
+                    line.opacity = 140
+                else:
+                    line.opacity = max(12, int(100 - i * 0.4))
             else:
-                # ran out of predicted points (hit the ground, or under the
-                #step cap), hide the rest of the pool rather than leaving
-                # stale segments on screen
                 line.opacity = 0
 
         # HUD update using live vessel position, speed, and real-world scale ratio
         r_vec = self.vessel.pos - primary_body.pos
-        v_vec = self.vessel.vel
+        v_vec = self.vessel.vel - primary_body.vel
         r_mag = r_vec.magnitude()
         v_mag = v_vec.magnitude()
         altitude_m = max(0.0, (r_mag - primary_body.radius) * self.env.SCALE_RATIO)
