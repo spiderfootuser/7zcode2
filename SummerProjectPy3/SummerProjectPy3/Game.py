@@ -1,3 +1,4 @@
+###THR-VER
 
 import math
 import pyglet
@@ -68,14 +69,14 @@ class Environment:
 
         REAL_EARTH_RADIUS = 6_371_000.0      # m
         REAL_ATMOSPHERE_HEIGHT = 100_000.0   # m
-        REAL_SURFACE_GRAVITY = 9.81          # m/s�debug 
-        REAL_SEA_LEVEL_DENSITY = 1.225       # kg/m�
+        REAL_SURFACE_GRAVITY = 9.81          # m/s 
+        REAL_SEA_LEVEL_DENSITY = 1.225       # kg/m 
         REAL_SCALE_HEIGHT = 8_500.0          # m
 
         # Real world constants - Moon
 
         REAL_MOON_RADIUS = 1_737_400.0      # m
-        REAL_MOON_SURFACE_GRAVITY = 1.62    # m/s�
+        REAL_MOON_SURFACE_GRAVITY = 1.62    # m/s 
         REAL_EARTH_MOON_DISTANCE = 384_400_000.0  # m
 
         # Scaled values determined by (chosen ratio(WIP)):
@@ -222,8 +223,7 @@ class PhysicsEngine:
 
             r_vec = body.pos - primary_body.pos
             r_mag = r_vec.magnitude()
-            r_vec_new = body.pos - primary_body.pos
-            r_mag_new = r_vec_new.magnitude()
+
             # failsafe to avoid eventially dividing by zero (inverse square)
             if r_mag == 0.0:
                 continue
@@ -264,12 +264,8 @@ class PhysicsEngine:
             # p0 = Sea level denity (earth.sea_level_density)
             # vel_magnitude = speed = (vessel.vel.magnitude())
             altitude = r_mag - primary_body.radius
-            if 0 <= altitude < self.env.earth.atmosphere_height:
-                # barometric exponential density decay -> higher you go, exp less air
-                # (scale_height is already a world-unit distance so this bit is fine as-is)
-                density = self.env.earth.sea_level_density * math.exp(
-                    -altitude / self.env.earth.scale_height
-                )
+            if primary_body.scale_height > 0 and 0 <= altitude < primary_body.atmosphere_height:
+                density = primary_body.sea_level_density * math.exp(-altitude / primary_body.scale_height)
                 if density > 0.0001:
                     v_mag_world = body.vel.magnitude()
                     if v_mag_world > 0:
@@ -292,6 +288,9 @@ class PhysicsEngine:
             body.vel = body.vel + body.acc * dt
             # then position upd using velocity
             body.pos = body.pos + body.vel * dt
+            r_vec_new = body.pos - primary_body.pos
+            r_mag_new = r_vec_new.magnitude()
+
 
             # surface collision, ground restraint
             # ground level used to just be earth.radius, which puts the whole
@@ -300,30 +299,18 @@ class PhysicsEngine:
             ground_radius = primary_body.radius + self.env.real_to_world_distance(
                 body.radius
             )
-            r_mag_new = body.pos.magnitude()
 
             if r_mag_new <= ground_radius:
                 radial_unit = r_vec_new.normalize()
-
-                # A rocket with the engine running is allowed to leave the surface.
-                # Do not snap it back onto the ground while thrust is active.
-                if body.engine_on:
-                    body.is_grounded = False
-                else:
-                    # With the engine off, the surface acts as a simple solid ground.
-                    body.pos = radial_unit * ground_radius
-
-                    # Remove any velocity that points into the planet.
-                    radial_vel = body.vel.dot(radial_unit)
-                    if radial_vel < 0.0:
-                        body.vel = body.vel - (radial_unit * radial_vel)
-
-                    # No engine + on surface = grounded.
-                    body.is_grounded = True
+                body.pos = primary_body.pos + (radial_unit * ground_radius)
+                radial_vel = body.vel.dot(radial_unit)
+                if radial_vel < 0.0:
+                    body.vel = body.vel - (radial_unit * radial_vel)
+                body.is_grounded = not body.engine_on
+                if body.is_grounded:
                     body.vel = Vector2D(0.0, 0.0)
-            else:
-                # Once above the surface, the vessel is airborne.
-                body.is_grounded = False
+                else:
+                    body.is_grounded = False
 
 
 class CelestialBody:
@@ -520,19 +507,15 @@ class Game:
 
         # same ground boundary the real physics engine uses, so the
         # predicted line stops at the surface instead of drawing through it
-        ground_radius = self.env.earth.radius + self.env.real_to_world_distance(
-            self.vessel.radius
-        )
+        primary_body = self.env.moon if (self.vessel.pos - self.env.moon.pos).magnitude() < self.env.moon.soi_radius else self.env.earth
+        ground_radius = primary_body.radius + self.env.real_to_world_distance(self.vessel.radius)
 
         for _ in range(self.TRAJECTORY_STEPS - 1):
-            r_mag = pos.magnitude()
+            r_vec = pos - primary_body.pos
+            r_mag = r_vec.magnitude()
             if r_mag <= ground_radius:
-                #would've hit the ground, so stop predicting past that
                 break
-
-            # plain gravity, straight out of PhysicsEngine.tick minus everything else
-            r_inward = pos.normalize() * -1.0
-            a_gravity = r_inward * (self.env.earth.mu / (r_mag**2))
+            a_gravity = (r_vec.normalize() * -1.0) * (primary_body.mu / (r_mag**2))
 
             # simple euler step is good enough for a preview line
             vel = vel + a_gravity * self.DELTA_STEPS
@@ -561,8 +544,9 @@ class Game:
         r_vec = pos
         r_mag = r_vec.magnitude()
         v_mag = vel.magnitude()
-
         orbit_energy = (v_mag ** 2) / 2 - (mu / r_mag)
+        if v_mag < 1e-5 or abs(orbit_energy) < 1e-9:
+            return [self.vessel.pos]
 
         semi_major_axis = -mu / (2 * orbit_energy)
 
@@ -593,20 +577,15 @@ class Game:
 
         points = []
 
-        for angle in range(360):
-            theta = math.radians(angle)
-            radius = (semi_major_axis * (1 - eccentricity ** 2) / (1 + eccentricity * math.cos(theta)))
+        limit = (math.acos(-1.0 / eccentricity) - 0.05) if eccentricity >= 1.0 else math.pi
+        for i in range(360):
+            theta = -limit + (2.0 * limit * i / 359.0)
+            radius = (semi_major_axis * (1.0 - eccentricity ** 2)) / (1.0 + eccentricity * math.cos(theta))
             x = radius * math.cos(theta)
             y = radius * math.sin(theta)
             rotated_x = ( x * math.cos(periapsis_angle) - y * math.sin(periapsis_angle))
             rotated_y = ( x * math.sin(periapsis_angle) + y * math.cos(periapsis_angle))
-            points.append(
-                Vector2D(
-                    rotated_x + primary_body.pos.x,
-                    rotated_y + primary_body.pos.y
-                )
-            )
-            
+            points.append(Vector2D(rotated_x + primary_body.pos.x,rotated_y + primary_body.pos.y))
         return points
 
     def update(self, dt):
@@ -772,22 +751,24 @@ class Game:
                 line.opacity = 0
 
         # HUD update using live vessel position, speed, and real-world scale ratio
-        r_vec = self.vessel.pos
+        r_vec = self.vessel.pos - primary_body.pos
         v_vec = self.vessel.vel
         r_mag = r_vec.magnitude()
         v_mag = v_vec.magnitude()
-        r_mag = self.vessel.pos.magnitude()
-        altitude_m = max(0.0, (r_mag - self.env.earth.radius) * self.env.SCALE_RATIO)
-        speed_mps = self.vessel.vel.magnitude() * self.env.SCALE_RATIO
-        m_per_px = (1.0 / self.camera.zoom) * self.env.SCALE_RATIO
-        density_m = self.env.earth.sea_level_density * math.exp(
-                    -(r_mag - self.env.earth.radius) / self.env.earth.scale_height)
-        orbit_energy = (v_mag ** 2) / 2 - (self.env.earth.mu / r_mag)
-        semi_major_axis = -self.env.earth.mu / (2 * orbit_energy)
+        altitude_m = max(0.0, (r_mag - primary_body.radius) * self.env.SCALE_RATIO)
+        speed_mps = v_mag * self.env.SCALE_RATIO
+        if primary_body.scale_height > 0 and (r_mag - primary_body.radius) < primary_body.atmosphere_height:
+            density_m = primary_body.sea_level_density * math.exp(
+                -(r_mag - primary_body.radius) / primary_body.scale_height
+            )
+        else:
+            density_m = 0.0
+        orbit_energy = (v_mag ** 2) / 2 - (primary_body.mu / r_mag)
+        semi_major_axis = -primary_body.mu / (2 * orbit_energy) if abs(orbit_energy) > 1e-9 else 0.0
         eccentricity_vector = (
-            ((v_mag ** 2- self.env.earth.mu / r_mag) * r_vec)
-            - ((r_vec.dot(self.vessel.vel)) * self.vessel.vel)
-            ) / self.env.earth.mu
+            ((v_mag ** 2 - primary_body.mu / r_mag) * r_vec)
+            - ((r_vec.dot(v_vec)) * v_vec)
+        ) / primary_body.mu
 
         eccentricity = eccentricity_vector.magnitude()
 

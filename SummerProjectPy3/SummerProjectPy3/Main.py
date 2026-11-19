@@ -1,5 +1,4 @@
 print("1")
-
 import pyglet
 print("22")
 from Game import Environment, Game
