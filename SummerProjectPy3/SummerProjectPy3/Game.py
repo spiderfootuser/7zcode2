@@ -1,4 +1,5 @@
-###THR-VER-NIGHT
+###TUE-VER
+#make ui, please
 
 import math
 import pyglet
@@ -529,6 +530,8 @@ class Game:
             #Intial states and vectors
             # Test = True
 
+        ground_radius = primary_body.radius + self.env.real_to_world_distance(self.vessel.radius)
+
         pos = self.vessel.pos - primary_body.pos
         vel = self.vessel.vel - primary_body.vel
         mu = primary_body.mu
@@ -542,10 +545,7 @@ class Game:
 
         semi_major_axis = -mu / (2 * orbit_energy)
 
-        eccentricity_vector = (
-            ((v_mag ** 2- mu / r_mag) * r_vec)
-            - ((r_vec.dot(vel)) * vel)
-            ) / mu
+        eccentricity_vector = (((v_mag ** 2- mu / r_mag) * r_vec)- ((r_vec.dot(vel)) * vel)) / mu
 
         eccentricity = eccentricity_vector.magnitude()
 
@@ -557,27 +557,24 @@ class Game:
             eccentricity_vector.x
         )
 
-        # while Test == True:
-        #     if eccentricity == 0:
-        #         shape = "Circular"        
-        #     if 0 < eccentricity < 1:
-        #       shape = "Elliptical"
-        #     if eccentricity == 1:
-        #         shape = "Parabolic"
-        #     if eccentricity > 1:
-        #         shape = "Hyperbolic"
-
         points = []
+
+        #Elipses (ecc < 1) sweep 0 -> 2*pi so periapsis (lowest altitude) sits at the start/end of the loop
+        # instead of leaving a mid-array gap that would draw a line through the planet
+        # Hyperbolas (ecc >= 1) sweep between their two asymptote limits (-limit -> +limit) 
+        start = 0.0 if eccentricity < 1.0 else -(math.acos(-1.0 / eccentricity) - 0.05)
+        span = (2.0 * math.pi) if eccentricity < 1.0 else (-2.0 * start)
 
         limit = (math.acos(-1.0 / eccentricity) - 0.05) if eccentricity >= 1.0 else math.pi
         for i in range(360):
-            theta = -limit + (2.0 * limit * i / 359.0)
+            theta = start + (span * i / 359.0)
             radius = (semi_major_axis * (1.0 - eccentricity ** 2)) / (1.0 + eccentricity * math.cos(theta))
             x = radius * math.cos(theta)
             y = radius * math.sin(theta)
             rotated_x = ( x * math.cos(periapsis_angle) - y * math.sin(periapsis_angle))
             rotated_y = ( x * math.sin(periapsis_angle) + y * math.cos(periapsis_angle))
             points.append(Vector2D(rotated_x + primary_body.pos.x,rotated_y + primary_body.pos.y))
+
         return points
 
     def update(self, dt):
