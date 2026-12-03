@@ -14,6 +14,8 @@
 #Add Pe, Ap to Game
 #Begin work on fuel, staging etc
 
+#consult roadmap
+
 import math
 import pyglet
 from pyglet import shapes, text

@@ -1,5 +1,7 @@
 # Spaceflight Simulation — Project Roadmap
 
+# THIS IS NOT FOR OFFICIAL HAND IN, SHOULDN'T BE CONSIDERED TOWARDS NEA MARKING - AI USED TO CREATE ROADMAP, USED TO DETAIL FUTURE EXPANSION
+
 This roadmap tracks the architecture, features, UI stages, physics upgrades, difficulty settings, and testing plan for the Python/Pyglet spaceflight simulation (`SummerProjectPy3`).
 
 ---
