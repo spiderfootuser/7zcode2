@@ -1,4 +1,4 @@
-###SUN-VER
+###3/12/26
 #lesson + weekend work
 #git config --global user.name "spiderfootuser"
 #git config --global user.email "jameshgac@gmail.com"
@@ -10,6 +10,9 @@
 # finish code & polish
 #configure git on silent study pc 
 
+#Throttle Added
+#Add Pe, Ap to Game
+#Begin work on fuel, staging etc
 
 import math
 import pyglet
@@ -145,6 +148,7 @@ class Vessel:
         mass=1000.0, #kg
         area=5.0, #m^2
         cd=0.5,
+        throttle=1.0, # 0.0 to 1.0
         thrust_force=1500000.0, 
         height=20.0, #m, rough length of the rocket
     ):
@@ -162,6 +166,7 @@ class Vessel:
         self.radius = float(height) / 4.0  # rough body radius for collision
         # orientation & propulsion
         self.heading = (math.pi / 2.0)  # THIS USES RADIANS (0 = STRAIGHT-RIGHT) (pi / 2 STRAIGHT-UP)
+        self.throttle = float(throttle)  # 0.0 to 1.0, percentage of thrust applied
         self.thrust_force = float(thrust_force)  # thrust magnitude in N (real world)
         # basic flags
         self.is_grounded = True  # true if sitting on the surface
@@ -192,6 +197,7 @@ class PhysicsEngine:
     def tick(self, dt):
         self.sim_time += dt
         old_moon_pos = self.env.moon.pos
+        old_moon_vel = self.env.moon.vel
 
         angle = self.moon_angular_vel * self.sim_time
         self.env.moon.pos = Vector2D(
@@ -215,16 +221,23 @@ class PhysicsEngine:
                     body.vel = Vector2D(0.0, 0.0)
                 continue
 
-            distance_to_moon = (body.pos - self.env.moon.pos).magnitude()
+            distance_to_moon = (body.pos - old_moon_pos).magnitude()
             if distance_to_moon < self.env.moon.soi_radius:
                 primary_body = self.env.moon
+                primary_old_pos = old_moon_pos
+                primary_old_vel = old_moon_vel
             else:
                 primary_body = self.env.earth
+                primary_old_pos = self.env.earth.pos
+                primary_old_vel = self.env.earth.vel
+
+            # Integrate in primary_body's reference frame so orbital motion of the
+            # Moon around Earth does not introduce fictitious drift inside its SOI.
+            rel_pos = body.pos - primary_old_pos
+            rel_vel = body.vel - primary_old_vel
 
             # acceleration is cleared at every tick to be calculated
             body.acc = Vector2D(0.0, 0.0)
-
-            # GRAVITY#
 
             # GRAVITY#
 
@@ -233,8 +246,7 @@ class PhysicsEngine:
             # mu is grav_consant 6.674 x 10^-11 * planet_mass but can be calculated in code by doing SURFACE_GRAVITY / earth.radius
             # initial designs had a 1D gravity, only pointing down, however to implement  a '2D gravity' we need 2 variables magnitude and direction
 
-            r_vec = body.pos - primary_body.pos
-            r_mag = r_vec.magnitude()
+            r_mag = rel_pos.magnitude()
 
             # failsafe to avoid eventially dividing by zero (inverse square)
             if r_mag == 0.0:
@@ -243,7 +255,7 @@ class PhysicsEngine:
             # mathematical equation ag = -(mu / r^2)('r' vector pointed to 0,0)
 
             # a get vector from 0,0 pointed at ship  (r_hat)
-            r_hat = r_vec.normalize()
+            r_hat = rel_pos.normalize()
             # b flip it to point inwards, this gives 'r' vector
             r_inward = r_hat * -1.0
 
@@ -256,10 +268,10 @@ class PhysicsEngine:
 
             # Thrust acceleration: a_t = F_thrust / mass (along heading )
             # should only be calculated if thrust=true
-            if body.engine_on and body.thrust_force > 0:
+            if body.engine_on and body.thrust_force > 0 and body.throttle > 0.0:
                 thrust_dir = body.get_heading_vector()
                 # this is a REAL m/s^2 value (force in N / mass in kg)
-                a_thrust_real = body.thrust_force / body.mass
+                a_thrust_real = (body.thrust_force / body.mass) * body.throttle
                 #same issue as gravity, has to be brought down into world
                 # units before it gets added to acc (otherwise it's SCALE_RATIO
                 #times too strong)
@@ -279,9 +291,9 @@ class PhysicsEngine:
             if primary_body.scale_height > 0 and 0 <= altitude < primary_body.atmosphere_height:
                 density = primary_body.sea_level_density * math.exp(-altitude / primary_body.scale_height)
                 if density > 0.0001:
-                    v_mag_world = body.vel.magnitude()
+                    v_mag_world = rel_vel.magnitude()
                     if v_mag_world > 0:
-                        v_dir = body.vel.normalize()
+                        v_dir = rel_vel.normalize()
                         # drag force needs REAL speed (m/s), not world speed, or the
                         # earth.sea_level_density/cd/area numbers (which are real-world) don't mean anything
                         v_mag_real = self.env.world_to_real_speed(v_mag_world)
@@ -297,11 +309,10 @@ class PhysicsEngine:
 
             # integrate
             # vel updated first using accel
-            body.vel = body.vel + body.acc * dt
+            rel_vel = rel_vel + body.acc * dt
             # then position upd using velocity
-            body.pos = body.pos + body.vel * dt
-            r_vec_new = body.pos - primary_body.pos
-            r_mag_new = r_vec_new.magnitude()
+            rel_pos = rel_pos + rel_vel * dt
+            r_mag_new = rel_pos.magnitude()
 
 
             # surface collision, ground restraint
@@ -313,16 +324,17 @@ class PhysicsEngine:
             )
 
             if r_mag_new <= ground_radius:
-                radial_unit = r_vec_new.normalize()
-                body.pos = primary_body.pos + (radial_unit * ground_radius)
-                rel_vel = body.vel - primary_body.vel
+                radial_unit = rel_pos.normalize()
+                rel_pos = radial_unit * ground_radius
                 radial_vel = rel_vel.dot(radial_unit)
                 if radial_vel < 0.0:
                     rel_vel = rel_vel - (radial_unit * radial_vel)
-                    body.vel = primary_body.vel + rel_vel
                 body.is_grounded = not body.engine_on
                 if body.is_grounded:
-                    body.vel = Vector2D(primary_body.vel.x, primary_body.vel.y)
+                    rel_vel = Vector2D(0.0, 0.0)
+
+            body.pos = primary_body.pos + rel_pos
+            body.vel = primary_body.vel + rel_vel
 
 class CelestialBody:
     def __init__(self, name, pos, radius, mu, soi_radius=0.0, atmosphere_height=0.0, sea_level_density=0.0, scale_height=0.0, vel=None):
@@ -393,6 +405,8 @@ class Game:
         # The StateManager forwards key events to Game, so we track held keys here
         # instead of relying on a separate KeyStateHandler.
         self.keys = {
+            key.W: False,
+            key.S: False,
             key.UP: False,
             key.LEFT: False,
             key.RIGHT: False,
@@ -503,28 +517,26 @@ class Game:
         #orbit/escape path. ignoring drag means the line through the
         # atmosphere is a bit optimistic, but it's a fine approximation for
         #"basic" purposes, and above the atmosphere it's exact two-body motion
-        points = [self.vessel.pos]
-
-        pos = self.vessel.pos
-        vel = self.vessel.vel
-
         # same ground boundary the real physics engine uses, so the
         # predicted line stops at the surface instead of drawing through it
         primary_body = self.env.moon if (self.vessel.pos - self.env.moon.pos).magnitude() < self.env.moon.soi_radius else self.env.earth
         ground_radius = primary_body.radius + self.env.real_to_world_distance(self.vessel.radius)
 
+        rel_pos = self.vessel.pos - primary_body.pos
+        rel_vel = self.vessel.vel - primary_body.vel
+        points = [self.vessel.pos]
+
         for _ in range(self.TRAJECTORY_STEPS - 1):
-            r_vec = pos - primary_body.pos
-            r_mag = r_vec.magnitude()
+            r_mag = rel_pos.magnitude()
             if r_mag <= ground_radius:
                 break
-            a_gravity = (r_vec.normalize() * -1.0) * (primary_body.mu / (r_mag**2))
+            a_gravity = (rel_pos.normalize() * -1.0) * (primary_body.mu / (r_mag**2))
 
             # simple euler step is good enough for a preview line
-            vel = vel + a_gravity * self.DELTA_STEPS
-            pos = pos + vel * self.DELTA_STEPS
+            rel_vel = rel_vel + a_gravity * self.DELTA_STEPS
+            rel_pos = rel_pos + rel_vel * self.DELTA_STEPS
 
-            points.append(pos)
+            points.append(primary_body.pos + rel_pos)
 
         return points
 
@@ -637,7 +649,7 @@ class Game:
         self.vessel.engine_on = self.keys[key.UP]
 
         # Starting the engine immediately releases the vessel from the ground.
-        if self.vessel.engine_on:
+        if self.vessel.engine_on and self.vessel.throttle > 0.0:
             self.vessel.is_grounded = False
 
         # runs physics tick
@@ -799,10 +811,11 @@ class Game:
         #f"Zoom: {m_per_px:.0f} m/px | "
         f"Alt: {altitude_m:.0f} m | "
         f"Speed: {speed_mps:.0f} m/s | "
+        f"Throttle: {self.vessel.throttle * 100:.0f} % | "
         f"Grounded: {self.vessel.is_grounded} | "
         f"Trajectory DT: {self.DELTA_STEPS} | "
         f"Time Warp: {self.time_warp} | "
-        f"Atmospheric Density: {density_m:.3f} | "
+        f"Atmospheric Density: {density_m:.2f} | "
         #f"R: {r_mag:.0f} | "
         #f"V: {v_mag:.0f} | "
         #f"Rx: {r_vec.x:.0f} | "
@@ -810,11 +823,11 @@ class Game:
         #f"E: {orbit_energy:.2f} | "
         #f"SMA: {semi_major_axis:.1f} | "
         #f"ECC: {eccentricity:.3f} "
-        f"MoonDist: {distance_to_moon:.0f} | "
-        f"MoonSOI: {self.env.moon.soi_radius:.0f} | "
-        f"Primary: {primary_body.name} | "
+        #f"MoonDist: {distance_to_moon:.0f} | "
+        #f"MoonSOI: {self.env.moon.soi_radius:.0f} | "
         f"RelR: {r_mag:.0f} | "
         )
+    
 
     def draw(self):
         self.batch.draw()
@@ -827,6 +840,10 @@ class Game:
 
     def on_key_press(self, symbol, modifiers):
         # Record controls when a key is pressed.
+        if symbol == key.W:
+            self.vessel.throttle = round(min(1.0, self.vessel.throttle + 0.05), 2)
+        if symbol == key.S:
+            self.vessel.throttle = round(max(0.0, self.vessel.throttle - 0.05), 2)
         if symbol == key._1:
             self.active_predictor = self._predict_trajectory
         if symbol == key._2:
