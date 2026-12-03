@@ -1,6 +1,15 @@
-###THR-VER
-#lesson
-#make ui, please
+###SUN-VER
+#lesson + weekend work
+#git config --global user.name "spiderfootuser"
+#git config --global user.email "jameshgac@gmail.com"
+#TOdolist
+#implement testing as outlined in document
+#make UI
+#split game.py into 2+ files 
+# 3 body orbit
+# finish code & polish
+#configure git on silent study pc 
+
 
 import math
 import pyglet
@@ -183,15 +192,16 @@ class PhysicsEngine:
     def tick(self, dt):
         self.sim_time += dt
         old_moon_pos = self.env.moon.pos
-        old_moon_vel = self.env.moon.vel
 
         angle = self.moon_angular_vel * self.sim_time
-        self.env.moon.pos = Vector2D(self.env.earth.pos.x + self.moon_orbit_radius * math.cos(angle),
-        self.env.earth.pos.y + self.moon_orbit_radius * math.sin(angle))
-
-        self.env.moon.vel = Vector2D(-self.moon_orbital_speed * math.sin(angle),
-        self.moon_orbital_speed * math.cos(angle))
-
+        self.env.moon.pos = Vector2D(
+            self.env.earth.pos.x + self.moon_orbit_radius * math.cos(angle),
+            self.env.earth.pos.y + self.moon_orbit_radius * math.sin(angle),
+        )
+        self.env.moon.vel = Vector2D(
+            -self.moon_orbital_speed * math.sin(angle),
+            self.moon_orbital_speed * math.cos(angle),
+        )
         moon_delta = self.env.moon.pos - old_moon_pos
 
 
@@ -205,20 +215,11 @@ class PhysicsEngine:
                     body.vel = Vector2D(0.0, 0.0)
                 continue
 
-            distance_to_moon = (body.pos - old_moon_pos).magnitude()
+            distance_to_moon = (body.pos - self.env.moon.pos).magnitude()
             if distance_to_moon < self.env.moon.soi_radius:
                 primary_body = self.env.moon
-                old_primary_pos = old_moon_pos
-                old_primary_vel = old_moon_vel
             else:
                 primary_body = self.env.earth
-                old_primary_pos = self.env.earth.pos
-                old_primary_vel = self.env.earth.vel
-
-            rel_pos = body.pos - old_primary_pos
-            rel_vel = body.vel - old_primary_vel
-            r_vec = rel_pos
-
 
             # acceleration is cleared at every tick to be calculated
             body.acc = Vector2D(0.0, 0.0)
@@ -232,6 +233,7 @@ class PhysicsEngine:
             # mu is grav_consant 6.674 x 10^-11 * planet_mass but can be calculated in code by doing SURFACE_GRAVITY / earth.radius
             # initial designs had a 1D gravity, only pointing down, however to implement  a '2D gravity' we need 2 variables magnitude and direction
 
+            r_vec = body.pos - primary_body.pos
             r_mag = r_vec.magnitude()
 
             # failsafe to avoid eventially dividing by zero (inverse square)
@@ -277,9 +279,9 @@ class PhysicsEngine:
             if primary_body.scale_height > 0 and 0 <= altitude < primary_body.atmosphere_height:
                 density = primary_body.sea_level_density * math.exp(-altitude / primary_body.scale_height)
                 if density > 0.0001:
-                    v_mag_world = rel_vel.magnitude()
+                    v_mag_world = body.vel.magnitude()
                     if v_mag_world > 0:
-                        v_dir = rel_vel.normalize()
+                        v_dir = body.vel.normalize()
                         # drag force needs REAL speed (m/s), not world speed, or the
                         # earth.sea_level_density/cd/area numbers (which are real-world) don't mean anything
                         v_mag_real = self.env.world_to_real_speed(v_mag_world)
@@ -294,10 +296,13 @@ class PhysicsEngine:
 
 
             # integrate
-            rel_vel = rel_vel + body.acc * dt
-            rel_pos = rel_pos + rel_vel * dt
-            r_vec_new = rel_pos
+            # vel updated first using accel
+            body.vel = body.vel + body.acc * dt
+            # then position upd using velocity
+            body.pos = body.pos + body.vel * dt
+            r_vec_new = body.pos - primary_body.pos
             r_mag_new = r_vec_new.magnitude()
+
 
             # surface collision, ground restraint
             # ground level used to just be earth.radius, which puts the whole
@@ -308,17 +313,16 @@ class PhysicsEngine:
             )
 
             if r_mag_new <= ground_radius:
-                    radial_unit = r_vec_new.normalize()
-                    rel_pos = radial_unit * ground_radius
-                    radial_vel = rel_vel.dot(radial_unit)
-                    if radial_vel < 0.0:
-                        rel_vel = rel_vel - (radial_unit * radial_vel)
-                    body.is_grounded = not body.engine_on
-                    if body.is_grounded:
-                        rel_vel = Vector2D(0.0, 0.0)
-
-            body.pos = primary_body.pos + rel_pos
-            body.vel = primary_body.vel + rel_vel
+                radial_unit = r_vec_new.normalize()
+                body.pos = primary_body.pos + (radial_unit * ground_radius)
+                rel_vel = body.vel - primary_body.vel
+                radial_vel = rel_vel.dot(radial_unit)
+                if radial_vel < 0.0:
+                    rel_vel = rel_vel - (radial_unit * radial_vel)
+                    body.vel = primary_body.vel + rel_vel
+                body.is_grounded = not body.engine_on
+                if body.is_grounded:
+                    body.vel = Vector2D(primary_body.vel.x, primary_body.vel.y)
 
 class CelestialBody:
     def __init__(self, name, pos, radius, mu, soi_radius=0.0, atmosphere_height=0.0, sea_level_density=0.0, scale_height=0.0, vel=None):
@@ -499,16 +503,18 @@ class Game:
         #orbit/escape path. ignoring drag means the line through the
         # atmosphere is a bit optimistic, but it's a fine approximation for
         #"basic" purposes, and above the atmosphere it's exact two-body motion
+        points = [self.vessel.pos]
+
+        pos = self.vessel.pos
+        vel = self.vessel.vel
+
+        # same ground boundary the real physics engine uses, so the
+        # predicted line stops at the surface instead of drawing through it
         primary_body = self.env.moon if (self.vessel.pos - self.env.moon.pos).magnitude() < self.env.moon.soi_radius else self.env.earth
         ground_radius = primary_body.radius + self.env.real_to_world_distance(self.vessel.radius)
 
-        points = [self.vessel.pos]
-
-        pos = self.vessel.pos - primary_body.pos
-        vel = self.vessel.vel - primary_body.vel
-
         for _ in range(self.TRAJECTORY_STEPS - 1):
-            r_vec = pos
+            r_vec = pos - primary_body.pos
             r_mag = r_vec.magnitude()
             if r_mag <= ground_radius:
                 break
@@ -518,7 +524,7 @@ class Game:
             vel = vel + a_gravity * self.DELTA_STEPS
             pos = pos + vel * self.DELTA_STEPS
 
-            points.append(primary_body.pos + pos)
+            points.append(pos)
 
         return points
 
