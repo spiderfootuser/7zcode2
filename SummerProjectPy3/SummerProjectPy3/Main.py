@@ -1,7 +1,8 @@
 print("1")
 import pyglet
 print("22")
-from Game import Environment, Game
+from Environment import Environment
+from Game import Game
 print("222")
 from Menu import Menu
 print("2222")
