@@ -165,7 +165,7 @@ class Game:
         return predict_keplerian(self.vessel, self.env)
 
     def update(self, dt):
-        distance_to_moon = (self.vessel.pos - self.env.moon.pos.magnitude())
+        distance_to_moon = (self.vessel.pos - self.env.moon.pos).magnitude()
         if distance_to_moon < self.env.moon.soi_radius:
             primary_body = self.env.moon
             primary_name = "Moon"
