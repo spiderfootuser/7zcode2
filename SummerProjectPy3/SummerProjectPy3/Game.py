@@ -159,17 +159,13 @@ class Game:
         )
 
     def _predict_trajectory(self):
-        return predict_trajectory(
-            self.vessel, self.env, self.TRAJECTORY_STEPS, self.DELTA_STEPS
-        )
+        return predict_trajectory(self.vessel, self.env, self.TRAJECTORY_STEPS, self.DELTA_STEPS)
 
     def _predict_keplerian(self):
         return predict_keplerian(self.vessel, self.env)
 
     def update(self, dt):
-        distance_to_moon = (
-            self.vessel.pos - self.env.moon.pos
-        ).magnitude()
+        distance_to_moon = (self.vessel.pos - self.env.moon.pos.magnitude())
         if distance_to_moon < self.env.moon.soi_radius:
             primary_body = self.env.moon
             primary_name = "Moon"
@@ -224,24 +220,13 @@ class Game:
         # camera follow live vessel position
         self.camera.follow(self.vessel.pos.x, self.vessel.pos.y)
 
-        earth_sx, earth_sy = self.camera.world_to_screen(
-            self.env.earth.pos.x,
-            self.env.earth.pos.y
-        )
+        earth_sx, earth_sy = self.camera.world_to_screen(self.env.earth.pos.x,self.env.earth.pos.y)
 
-        moon_sx, moon_sy = self.camera.world_to_screen(
-            self.env.moon.pos.x,
-            self.env.moon.pos.y
-        )
+        moon_sx, moon_sy = self.camera.world_to_screen(self.env.moon.pos.x,self.env.moon.pos.y)
 
         screen_earth_radius = max(0.1, float(self.env.earth.radius * self.camera.zoom))
-        screen_moon_radius = max(
-            0.1,
-            float(self.env.moon.radius * self.camera.zoom)
-        )
-        screen_atm_radius = max(0.1, float(
-            (self.env.earth.radius + self.env.earth.atmosphere_height) * self.camera.zoom
-        ))
+        screen_moon_radius = max(0.1,float(self.env.moon.radius * self.camera.zoom))
+        screen_atm_radius = max(0.1, float((self.env.earth.radius + self.env.earth.atmosphere_height) * self.camera.zoom))
 
         self.atmosphere_shape.x = earth_sx
         self.atmosphere_shape.y = earth_sy
@@ -256,14 +241,8 @@ class Game:
         self.moon_shape.radius = screen_moon_radius
 
         # soi
-        screen_soi_radius = max(
-            0.1,
-            float(self.env.moon.soi_radius * self.camera.zoom)
-        )
-        moon_sx, moon_sy = self.camera.world_to_screen(
-            self.env.moon.pos.x,
-            self.env.moon.pos.y
-        )
+        screen_soi_radius = max(0.1, float(self.env.moon.soi_radius * self.camera.zoom))
+        moon_sx, moon_sy = self.camera.world_to_screen(self.env.moon.pos.x,self.env.moon.pos.y)
         self.moon_soi_shape.x = moon_sx
         self.moon_soi_shape.y = moon_sy
 
