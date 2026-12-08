@@ -20,7 +20,7 @@ This roadmap tracks the architecture, features, UI stages, physics upgrades, dif
 
 Establish a clean module layout before adding major systems so `Game.py` does not grow unmanageable.
 
-- [ ] **Split `Game.py` into focused modules**:
+- [x] **Split `Game.py` into focused modules**:
   - `physics.py` — `Vector2D`, `CelestialBody`, `Environment`, `Vessel`, `Stage`, `PhysicsEngine`.
   - `camera.py` — `Camera` (panning, zoom bounds, follow target).
   - `Game.py` — game loop, input routing, active view switching, HUD coordination.
