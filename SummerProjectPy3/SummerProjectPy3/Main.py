@@ -1,13 +1,8 @@
-print("1")
 import pyglet
-print("22")
 from Environment import Environment
 from Game import Game
-print("222")
 from Menu import Menu
-print("2222")
 from State_Manager import StateManager
-print("22222")
 
 # Window initialization
 win = pyglet.window.Window(
@@ -18,20 +13,13 @@ win = pyglet.window.Window(
 )
 win.set_location(0, 0)
 
-print("6")
-
 # Environment Instance (Scaled so Earth fits on screen when zooming out)
 env = Environment(SCALE_RATIO=10000.0)
 
-print("7")
-
 # Components
 menu_screen = Menu(win)
-print("8")
 game_screen = Game(win, env)
-print("88")
 manager = StateManager(win, menu_screen, game_screen)
-print("888")
 
 @win.event
 def on_draw():
@@ -64,8 +52,5 @@ def on_key_release(symbol, modifiers):
 
 
 if __name__ == "__main__":
-    print("900")
     pyglet.clock.schedule_interval(manager.update, 1 / 60.0)
-    print("901")
     pyglet.app.run()
-    print("After pyglet.app.run()")
