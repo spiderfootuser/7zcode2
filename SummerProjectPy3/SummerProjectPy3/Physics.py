@@ -75,12 +75,12 @@ class PhysicsEngine:
         angle = self.moon_angular_vel * self.sim_time
         self.env.moon.pos = Vector2D(
             self.env.earth.pos.x + self.moon_orbit_radius * math.cos(angle),
-            self.env.earth.pos.y + self.moon_orbit_radius * math.sin(angle),
-        )
+            self.env.earth.pos.y + self.moon_orbit_radius * math.sin(angle),)
+        
         self.env.moon.vel = Vector2D(
             -self.moon_orbital_speed * math.sin(angle),
-            self.moon_orbital_speed * math.cos(angle),
-        )
+            self.moon_orbital_speed * math.cos(angle),)
+        
         moon_delta = self.env.moon.pos - old_moon_pos
 
         for body in self.bodies:
@@ -169,9 +169,7 @@ class PhysicsEngine:
                         # drag force needs REAL speed (m/s), not world speed, or the
                         # earth.sea_level_density/cd/area numbers (which are real-world) don't mean anything
                         v_mag_real = self.env.world_to_real_speed(v_mag_world)
-                        f_drag_mag = (
-                            0.5 * density * (v_mag_real**2) * body.cd * body.area
-                        )
+                        f_drag_mag = (0.5 * density * (v_mag_real**2) * body.cd * body.area)
                         a_drag_real = f_drag_mag / body.mass
                         a_drag_world = self.env.real_to_world_speed(a_drag_real)
                         a_drag = (v_dir * -1.0) * a_drag_world
@@ -186,12 +184,10 @@ class PhysicsEngine:
             r_mag_new = rel_pos.magnitude()
 
             # surface collision, ground restraint
-            # ground level used to just be earth.radius, which puts the whole
-            # rocket's centre inside the planet. bump it out by the rocket's
-            # own (world-unit) radius so the rocket actually sits ON the surface.
-            ground_radius = primary_body.radius + self.env.real_to_world_distance(
-                body.radius
-            )
+            # vessel.pos is the rocket's centre, so offset ground_radius by its
+            # half_height (world units) so the base sits flush on the surface.
+            ground_offset = getattr(body, "half_height", body.radius)
+            ground_radius = primary_body.radius + self.env.real_to_world_distance(ground_offset)
 
             if r_mag_new <= ground_radius:
                 radial_unit = rel_pos.normalize()

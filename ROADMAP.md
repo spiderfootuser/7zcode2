@@ -26,10 +26,8 @@ Establish a clean module layout before adding major systems so `Game.py` does no
   - `Game.py` — game loop, input routing, active view switching, HUD coordination.
 - [ ] **Fix existing input & state gaps**:
   - Reset `game.keys` whenever leaving `STATE_GAME` (prevents stuck `UP`/`LEFT`/`RIGHT` keys on `ESC`).
-  - Clamp `time_warp` to safe min/max bounds (e.g., `1x` to `100,000x`).
-  - Remove unused `key._3` placeholder (or assign it to a view/predictor mode).
   - Remove startup debug `print()` calls in `Main.py`.
-  - Replace hardcoded `1920x1080` layout coordinates in `Menu.py` with `window.width` / `window.height`.
+  - Replace hardcoded `1920x1080` layout coordinates in `Menu.py` with `window.width` / `window.height`. Maybe.
 
 ---
 

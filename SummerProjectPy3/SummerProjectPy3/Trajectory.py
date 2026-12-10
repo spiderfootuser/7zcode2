@@ -64,10 +64,7 @@ def predict_keplerian(vessel, env):
     apoapsis = semi_major_axis * (1 + eccentricity)
     periapsis = semi_major_axis * (1 - eccentricity)
 
-    periapsis_angle = math.atan2(
-        eccentricity_vector.y,
-        eccentricity_vector.x
-    )
+    periapsis_angle = math.atan2(eccentricity_vector.y,eccentricity_vector.x)
 
     points = []
 

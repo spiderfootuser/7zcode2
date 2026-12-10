@@ -41,12 +41,9 @@ class Game:
         # wire Physics Engine and Vessel
         self.physics = PhysicsEngine(self.env)
         self.vessel = Vessel(x=0.0, y=0.0)
-        # used to just spawn at earth.radius which buries the rocket's centre
-        # in the ground. lift it up by its own (world-unit) radius so it
-        # starts standing on the surface instead of half-clipped into it
-        spawn_y = self.env.earth.radius + self.env.real_to_world_distance(
-            self.vessel.radius
-        )
+        # Spawn the vessel's centre half_height above Earth's radius so its base
+        # rests flush on the surface.
+        spawn_y = self.env.earth.radius + self.env.real_to_world_distance(self.vessel.half_height)
         self.vessel.pos = Vector2D(0.0, spawn_y)
         self.physics.add_body(self.vessel)
 
@@ -75,7 +72,9 @@ class Game:
         # zoom would put the whole planet inside a few pixels, so it needs to
         # be much higher to land on roughly the same on-screen size.
         self.camera = Camera(self.window, zoom=0.5)
-        # atmosphere circle
+        self._horizon_segments = 48
+
+        # atmosphere circle (+ close-zoom horizon strip)
         self.atmosphere_shape = shapes.Circle(
             x=0,
             y=0,
@@ -85,8 +84,9 @@ class Game:
             batch=self.batch,
         )
         self.atmosphere_shape.opacity = 100  # glow
+        self.atmosphere_horizon = self._make_horizon_pool((41, 128, 185), opacity=100)
 
-        # terrain circle
+        # terrain circle (+ close-zoom horizon strip)
         self.earth_shape = shapes.Circle(
             x=0,
             y=0,
@@ -95,6 +95,8 @@ class Game:
             color=(39, 174, 96),
             batch=self.batch,
         )
+        self.earth_horizon = self._make_horizon_pool((39, 174, 96))
+
         self.moon_shape = shapes.Circle(
             x=0,
             y=0,
@@ -103,6 +105,7 @@ class Game:
             color=(180, 180, 180),
             batch=self.batch,
         )
+        self.moon_horizon = self._make_horizon_pool((180, 180, 180))
 
         # Rocket placeholder: a triangle pointing in the vessel's heading direction.
         self.rocket_visual = shapes.Triangle(
@@ -143,8 +146,7 @@ class Game:
         self.trajectory_lines = []
         for _ in range(self.TRAJECTORY_STEPS - 1):
             line = shapes.Line(
-                0, 0, 0, 0, thickness=1.5, color=(255, 255, 255), batch=self.batch
-            )
+                0, 0, 0, 0, thickness=1.5, color=(255, 255, 255), batch=self.batch)
             line.opacity = 0  # hidden until the first update() fills it in
             self.trajectory_lines.append(line)
 
@@ -157,6 +159,114 @@ class Game:
             y=self.window.height - 30,
             batch=self.batch,
         )
+
+    def _make_horizon_pool(self, color, opacity=255):
+        tris = []
+        for _ in range(self._horizon_segments * 2):
+            tri = shapes.Triangle(0, 0, 0, 0, 0, 0, color=color, batch=self.batch)
+            if opacity != 255:
+                tri.opacity = opacity
+            tri.visible = False
+            tris.append(tri)
+        return tris
+
+    def _hide_horizon(self, horizon_tris):
+        for tri in horizon_tris:
+            if tri.visible:
+                tri.visible = False
+
+    def _set_triangle(self, tri, x1, y1, x2, y2, x3, y3):
+        tri.position = (x1, y1)
+        tri.x2 = x2
+        tri.y2 = y2
+        tri.x3 = x3
+        tri.y3 = y3
+        if not tri.visible:
+            tri.visible = True
+
+    def _update_body_visual(self, circle_shape, horizon_tris, body_pos, world_radius):
+        w = float(self.window.width)
+        h = float(self.window.height)
+        half_w = w * 0.5
+        half_h = h * 0.5
+        zoom = float(self.camera.zoom)
+
+        dx = body_pos.x - self.camera.x
+        dy = body_pos.y - self.camera.y
+        d = math.hypot(dx, dy)
+        r_px = world_radius * zoom
+        d_px = d * zoom
+        view_r = math.hypot(half_w, half_h) + 8.0
+
+        # Completely off-screen
+        if d_px - r_px > view_r:
+            if circle_shape.visible:
+                circle_shape.visible = False
+            self._hide_horizon(horizon_tris)
+            return
+
+        # Normal/zoomed-out view: full circle polygon has sub-pixel sagitta
+        if r_px <= 2000.0:
+            circle_shape.x = half_w + dx * zoom
+            circle_shape.y = half_h + dy * zoom
+            circle_shape.radius = max(0.1, float(r_px))
+            if not circle_shape.visible:
+                circle_shape.visible = True
+            self._hide_horizon(horizon_tris)
+            return
+
+        if circle_shape.visible:
+            circle_shape.visible = False
+
+        # Entire viewport is strictly inside the circle (e.g. inside atmosphere)
+        if r_px - d_px > view_r:
+            self._set_triangle(horizon_tris[0], 0.0, 0.0, w, 0.0, w, h)
+            self._set_triangle(horizon_tris[1], 0.0, 0.0, w, h, 0.0, h)
+            for tri in horizon_tris[2:]:
+                if tri.visible:
+                    tri.visible = False
+            return
+
+        # Close-zoom local horizon arc computed in 64-bit camera-relative coords
+        # using -2*R*sin^2(delta/2) to avoid GPU float cancellation & sagitta.
+        inv_d = 1.0 / d
+        ux = -dx * inv_d
+        uy = -dy * inv_d
+        tx = -uy
+        ty = ux
+
+        pad_r = view_r + 32.0
+        alpha = math.asin(min(1.0, pad_r / r_px))
+        r_minus_d = world_radius - d
+        u_bottom = -pad_r
+        n = self._horizon_segments
+        inv_n = 1.0 / n
+
+        delta = -alpha
+        s_half = math.sin(0.5 * delta)
+        u0 = (r_minus_d - 2.0 * world_radius * s_half * s_half) * zoom
+        t0 = (world_radius * math.sin(delta)) * zoom
+        top0_x = half_w + u0 * ux + t0 * tx
+        top0_y = half_h + u0 * uy + t0 * ty
+        bot0_u = min(u0 - 10.0, u_bottom)
+        bot0_x = half_w + bot0_u * ux + t0 * tx
+        bot0_y = half_h + bot0_u * uy + t0 * ty
+
+        for k in range(n):
+            delta = -alpha + (2.0 * alpha) * ((k + 1) * inv_n)
+            s_half = math.sin(0.5 * delta)
+            u1 = (r_minus_d - 2.0 * world_radius * s_half * s_half) * zoom
+            t1 = (world_radius * math.sin(delta)) * zoom
+            top1_x = half_w + u1 * ux + t1 * tx
+            top1_y = half_h + u1 * uy + t1 * ty
+            bot1_u = min(u1 - 10.0, u_bottom)
+            bot1_x = half_w + bot1_u * ux + t1 * tx
+            bot1_y = half_h + bot1_u * uy + t1 * ty
+
+            self._set_triangle(horizon_tris[2 * k], top0_x, top0_y, top1_x, top1_y, bot1_x, bot1_y)
+            self._set_triangle(horizon_tris[2 * k + 1], top0_x, top0_y, bot1_x, bot1_y, bot0_x, bot0_y)
+            top0_x, top0_y = top1_x, top1_y
+            bot0_x, bot0_y = bot1_x, bot1_y
 
     def _predict_trajectory(self):
         return predict_trajectory(self.vessel, self.env, self.TRAJECTORY_STEPS, self.DELTA_STEPS)
@@ -220,25 +330,26 @@ class Game:
         # camera follow live vessel position
         self.camera.follow(self.vessel.pos.x, self.vessel.pos.y)
 
-        earth_sx, earth_sy = self.camera.world_to_screen(self.env.earth.pos.x,self.env.earth.pos.y)
+        earth_sx, earth_sy = self.camera.world_to_screen(self.env.earth.pos.x, self.env.earth.pos.y)
 
-        moon_sx, moon_sy = self.camera.world_to_screen(self.env.moon.pos.x,self.env.moon.pos.y)
-
-        screen_earth_radius = max(0.1, float(self.env.earth.radius * self.camera.zoom))
-        screen_moon_radius = max(0.1,float(self.env.moon.radius * self.camera.zoom))
-        screen_atm_radius = max(0.1, float((self.env.earth.radius + self.env.earth.atmosphere_height) * self.camera.zoom))
-
-        self.atmosphere_shape.x = earth_sx
-        self.atmosphere_shape.y = earth_sy
-        self.atmosphere_shape.radius = screen_atm_radius
-
-        self.earth_shape.x = earth_sx
-        self.earth_shape.y = earth_sy
-        self.earth_shape.radius = screen_earth_radius
-
-        self.moon_shape.x = moon_sx
-        self.moon_shape.y = moon_sy
-        self.moon_shape.radius = screen_moon_radius
+        self._update_body_visual(
+            self.atmosphere_shape,
+            self.atmosphere_horizon,
+            self.env.earth.pos,
+            self.env.earth.radius + self.env.earth.atmosphere_height,
+        )
+        self._update_body_visual(
+            self.earth_shape,
+            self.earth_horizon,
+            self.env.earth.pos,
+            self.env.earth.radius,
+        )
+        self._update_body_visual(
+            self.moon_shape,
+            self.moon_horizon,
+            self.env.moon.pos,
+            self.env.moon.radius,
+        )
 
         # soi
         screen_soi_radius = max(0.1, float(self.env.moon.soi_radius * self.camera.zoom))
@@ -255,47 +366,42 @@ class Game:
             self.moon_orbit_shape.x = earth_sx
             self.moon_orbit_shape.y = earth_sy
             self.moon_orbit_shape.radius = max(
-                0.1, float(self.moon_orbit_radius * self.camera.zoom)
-            )
+                0.1, float(self.moon_orbit_radius * self.camera.zoom))
             self.moon_orbit_shape.opacity = 160
 
-        # Update the triangular rocket geometry. Its base is anchored at the
-        # vessel position and its tip points along the vessel heading.
-        rocket_sx, rocket_sy = self.camera.world_to_screen(
-            self.vessel.pos.x, self.vessel.pos.y
-        )
+        # Update the triangular rocket geometry. vessel.pos is the rocket's
+        # centre (half_height above the base). At true scale, the base sits
+        # 0.5 * true_height behind vessel.pos; when zoomed out so the minimum
+        # pixel floor applies, keep back_offset clamped to 0.5 * true_height so
+        # the placeholder stands on the surface instead of dipping underground.
+        rocket_sx, rocket_sy = self.camera.world_to_screen(self.vessel.pos.x, self.vessel.pos.y)
 
-        # rocket used to be sized off zoom alone (150 * zoom, clamped) which
-        # looked fine but had nothing to do with the vessel's actual height.
-        # a 2m rocket and a 200m rocket would've drawn identically. work out
-        # its real height/width in world units first, then convert to pixels
-        # with the camera zoom like everything else on screen
         rocket_height_world = self.env.real_to_world_distance(self.vessel.height)
         rocket_width_world = self.env.real_to_world_distance(self.vessel.radius * 2.0)
 
-        scaled_height = rocket_height_world * self.camera.zoom
-        scaled_width = rocket_width_world * self.camera.zoom
-
-        # still keep a floor so it doesn't vanish when zoomed way out
-        scaled_height = max(8.0, scaled_height)
-        scaled_width = max(4.0, scaled_width)
+        true_height_px = rocket_height_world * self.camera.zoom
+        scaled_height = max(8.0, true_height_px)
+        scaled_width = max(4.0, rocket_width_world * self.camera.zoom)
         half_width = scaled_width / 2.0
+
+        back_offset = min(0.5 * scaled_height, 0.5 * true_height_px)
+        front_offset = scaled_height - back_offset
 
         forward_x = math.cos(self.vessel.heading)
         forward_y = math.sin(self.vessel.heading)
         side_x = -forward_y
         side_y = forward_x
-        # Two base corners and one forward tip.
 
-        base_left_x = rocket_sx - side_x * half_width
-        base_left_y = rocket_sy - side_y * half_width
-        base_right_x = rocket_sx + side_x * half_width
-        base_right_y = rocket_sy + side_y * half_width
-        tip_x = rocket_sx + forward_x * scaled_height
-        tip_y = rocket_sy + forward_y * scaled_height
+        base_cx = rocket_sx - forward_x * back_offset
+        base_cy = rocket_sy - forward_y * back_offset
+        base_left_x = base_cx - side_x * half_width
+        base_left_y = base_cy - side_y * half_width
+        base_right_x = base_cx + side_x * half_width
+        base_right_y = base_cy + side_y * half_width
+        tip_x = rocket_sx + forward_x * front_offset
+        tip_y = rocket_sy + forward_y * front_offset
 
-        self.rocket_visual.x = base_left_x
-        self.rocket_visual.y = base_left_y
+        self.rocket_visual.position = (base_left_x, base_left_y)
         self.rocket_visual.x2 = base_right_x
         self.rocket_visual.y2 = base_right_y
         self.rocket_visual.x3 = tip_x
@@ -331,21 +437,20 @@ class Game:
         v_vec = self.vessel.vel - primary_body.vel
         r_mag = r_vec.magnitude()
         v_mag = v_vec.magnitude()
-        altitude_m = max(0.0, (r_mag - primary_body.radius) * self.env.SCALE_RATIO)
+        ground_radius = primary_body.radius + self.env.real_to_world_distance(
+            self.vessel.half_height
+        )
+        altitude_m = max(0.0, (r_mag - ground_radius) * self.env.SCALE_RATIO)
         speed_mps = v_mag * self.env.SCALE_RATIO
         if primary_body.scale_height > 0 and (r_mag - primary_body.radius) < primary_body.atmosphere_height:
-            density_m = primary_body.sea_level_density * math.exp(
-                -(r_mag - primary_body.radius) / primary_body.scale_height
-            )
+            density_m = primary_body.sea_level_density * math.exp(-(r_mag - primary_body.radius) / primary_body.scale_height)
         else:
             density_m = 0.0
         orbit_energy = (v_mag ** 2) / 2 - (primary_body.mu / r_mag)
-        semi_major_axis = -primary_body.mu / (2 * orbit_energy) if abs(orbit_energy) > 1e-9 else 0.0
-        eccentricity_vector = (
-            ((v_mag ** 2 - primary_body.mu / r_mag) * r_vec)
-            - ((r_vec.dot(v_vec)) * v_vec)
-        ) / primary_body.mu
 
+        semi_major_axis = -primary_body.mu / (2 * orbit_energy) if abs(orbit_energy) > 1e-9 else 0.0
+
+        eccentricity_vector = (((v_mag ** 2 - primary_body.mu / r_mag) * r_vec)- ((r_vec.dot(v_vec)) * v_vec)) / primary_body.mu
         eccentricity = eccentricity_vector.magnitude()
 
         self.telemetry_label.text = (
@@ -360,8 +465,6 @@ class Game:
             f"Atmospheric Density: {density_m:.2f} | "
             # f"R: {r_mag:.0f} | "
             # f"V: {v_mag:.0f} | "
-            # f"Rx: {r_vec.x:.0f} | "
-            # f"Ry: {r_vec.y:.0f} | "
             # f"E: {orbit_energy:.2f} | "
             # f"SMA: {semi_major_axis:.1f} | "
             # f"ECC: {eccentricity:.3f} "
