@@ -72,7 +72,7 @@ class Game:
         # zoom would put the whole planet inside a few pixels, so it needs to
         # be much higher to land on roughly the same on-screen size.
         self.camera = Camera(self.window, zoom=0.5)
-        self._horizon_segments = 48
+        self.horizon_segments = 48
 
         # atmosphere circle (+ close-zoom horizon strip)
         self.atmosphere_shape = shapes.Circle(
@@ -84,7 +84,7 @@ class Game:
             batch=self.batch,
         )
         self.atmosphere_shape.opacity = 100  # glow
-        self.atmosphere_horizon = self._make_horizon_pool((41, 128, 185), opacity=100)
+        self.atmosphere_horizon_triangles = self._create_horizon_triangles((41, 128, 185), opacity=100)
 
         # terrain circle (+ close-zoom horizon strip)
         self.earth_shape = shapes.Circle(
@@ -95,7 +95,7 @@ class Game:
             color=(39, 174, 96),
             batch=self.batch,
         )
-        self.earth_horizon = self._make_horizon_pool((39, 174, 96))
+        self.earth_horizon_triangles = self._create_horizon_triangles((39, 174, 96))
 
         self.moon_shape = shapes.Circle(
             x=0,
@@ -105,7 +105,7 @@ class Game:
             color=(180, 180, 180),
             batch=self.batch,
         )
-        self.moon_horizon = self._make_horizon_pool((180, 180, 180))
+        self.moon_horizon_triangles = self._create_horizon_triangles((180, 180, 180))
 
         # Rocket placeholder: a triangle pointing in the vessel's heading direction.
         self.rocket_visual = shapes.Triangle(
@@ -160,113 +160,114 @@ class Game:
             batch=self.batch,
         )
 
-    def _make_horizon_pool(self, color, opacity=255):
-        tris = []
-        for _ in range(self._horizon_segments * 2):
-            tri = shapes.Triangle(0, 0, 0, 0, 0, 0, color=color, batch=self.batch)
+    def _create_horizon_triangles(self, color, opacity=255):
+        # Pre-builds a reusable list of triangles for drawing a smooth horizon when zoomed in.
+        triangles = []
+        for _ in range(self.horizon_segments * 2):
+            triangle = shapes.Triangle(0, 0, 0, 0, 0, 0, color=color, batch=self.batch)
             if opacity != 255:
-                tri.opacity = opacity
-            tri.visible = False
-            tris.append(tri)
-        return tris
+                triangle.opacity = opacity
+            triangle.visible = False
+            triangles.append(triangle)
+        return triangles
 
-    def _hide_horizon(self, horizon_tris):
-        for tri in horizon_tris:
-            if tri.visible:
-                tri.visible = False
+    def _hide_horizon_triangles(self, horizon_triangles):
+        # Hides all close-zoom horizon triangles for a planet.
+        for triangle in horizon_triangles:
+            if triangle.visible:
+                triangle.visible = False
 
-    def _set_triangle(self, tri, x1, y1, x2, y2, x3, y3):
-        tri.position = (x1, y1)
-        tri.x2 = x2
-        tri.y2 = y2
-        tri.x3 = x3
-        tri.y3 = y3
-        if not tri.visible:
-            tri.visible = True
+    def _set_triangle_points(self, triangle, x1, y1, x2, y2, x3, y3):
+        # Moves a triangle's three screen corners and makes sure it is visible.
+        triangle.position = (x1, y1)
+        triangle.x2 = x2
+        triangle.y2 = y2
+        triangle.x3 = x3
+        triangle.y3 = y3
+        if not triangle.visible:
+            triangle.visible = True
 
-    def _update_body_visual(self, circle_shape, horizon_tris, body_pos, world_radius):
-        w = float(self.window.width)
-        h = float(self.window.height)
-        half_w = w * 0.5
-        half_h = h * 0.5
+    def _update_planet_visual(self, circle_shape, horizon_triangles, body_pos, world_radius):
+        # Draws a planet as a normal circle when zoomed out, or a curved local horizon strip when zoomed in close.
+        screen_width = float(self.window.width)
+        screen_height = float(self.window.height)
+        screen_center_x = screen_width * 0.5
+        screen_center_y = screen_height * 0.5
         zoom = float(self.camera.zoom)
 
-        dx = body_pos.x - self.camera.x
-        dy = body_pos.y - self.camera.y
-        d = math.hypot(dx, dy)
-        r_px = world_radius * zoom
-        d_px = d * zoom
-        view_r = math.hypot(half_w, half_h) + 8.0
+        offset_x = body_pos.x - self.camera.x
+        offset_y = body_pos.y - self.camera.y
+        distance_to_center = math.hypot(offset_x, offset_y)
+        screen_radius = world_radius * zoom
+        screen_distance = distance_to_center * zoom
+        screen_view_radius = math.hypot(screen_center_x, screen_center_y) + 8.0
 
-        # Completely off-screen
-        if d_px - r_px > view_r:
+        # Completely off-screen: hide everything
+        if screen_distance - screen_radius > screen_view_radius:
             if circle_shape.visible:
                 circle_shape.visible = False
-            self._hide_horizon(horizon_tris)
+            self._hide_horizon_triangles(horizon_triangles)
             return
 
-        # Normal/zoomed-out view: full circle polygon has sub-pixel sagitta
-        if r_px <= 2000.0:
-            circle_shape.x = half_w + dx * zoom
-            circle_shape.y = half_h + dy * zoom
-            circle_shape.radius = max(0.1, float(r_px))
+        # Zoomed out: the standard circle shape is accurate enough
+        if screen_radius <= 2000.0:
+            circle_shape.x = screen_center_x + offset_x * zoom
+            circle_shape.y = screen_center_y + offset_y * zoom
+            circle_shape.radius = max(0.1, float(screen_radius))
             if not circle_shape.visible:
                 circle_shape.visible = True
-            self._hide_horizon(horizon_tris)
+            self._hide_horizon_triangles(horizon_triangles)
             return
 
         if circle_shape.visible:
             circle_shape.visible = False
 
-        # Entire viewport is strictly inside the circle (e.g. inside atmosphere)
-        if r_px - d_px > view_r:
-            self._set_triangle(horizon_tris[0], 0.0, 0.0, w, 0.0, w, h)
-            self._set_triangle(horizon_tris[1], 0.0, 0.0, w, h, 0.0, h)
-            for tri in horizon_tris[2:]:
-                if tri.visible:
-                    tri.visible = False
+        # Camera is completely inside the circle (for example, inside Earth's atmosphere)
+        if screen_radius - screen_distance > screen_view_radius:
+            self._set_triangle_points(horizon_triangles[0], 0.0, 0.0, screen_width, 0.0, screen_width, screen_height)
+            self._set_triangle_points(horizon_triangles[1], 0.0, 0.0, screen_width, screen_height, 0.0, screen_height)
+            for triangle in horizon_triangles[2:]:
+                if triangle.visible:
+                    triangle.visible = False
             return
 
-        # Close-zoom local horizon arc computed in 64-bit camera-relative coords
-        # using -2*R*sin^2(delta/2) to avoid GPU float cancellation & sagitta.
-        inv_d = 1.0 / d
-        ux = -dx * inv_d
-        uy = -dy * inv_d
-        tx = -uy
-        ty = ux
+        # Zoomed in close: build a smooth curved strip only across the visible part of the horizon
+        up_x = -offset_x / distance_to_center
+        up_y = -offset_y / distance_to_center
+        right_x = -up_y
+        right_y = up_x
 
-        pad_r = view_r + 32.0
-        alpha = math.asin(min(1.0, pad_r / r_px))
-        r_minus_d = world_radius - d
-        u_bottom = -pad_r
-        n = self._horizon_segments
-        inv_n = 1.0 / n
+        padded_view_radius = screen_view_radius + 32.0
+        visible_half_angle = math.asin(min(1.0, padded_view_radius / screen_radius))
+        surface_offset_world = world_radius - distance_to_center
+        ground_fill_depth = -padded_view_radius
+        segment_count = self.horizon_segments
 
-        delta = -alpha
-        s_half = math.sin(0.5 * delta)
-        u0 = (r_minus_d - 2.0 * world_radius * s_half * s_half) * zoom
-        t0 = (world_radius * math.sin(delta)) * zoom
-        top0_x = half_w + u0 * ux + t0 * tx
-        top0_y = half_h + u0 * uy + t0 * ty
-        bot0_u = min(u0 - 10.0, u_bottom)
-        bot0_x = half_w + bot0_u * ux + t0 * tx
-        bot0_y = half_h + bot0_u * uy + t0 * ty
+        angle_offset = -visible_half_angle
+        half_angle_sin = math.sin(0.5 * angle_offset)
+        prev_up_px = (surface_offset_world - 2.0 * world_radius * half_angle_sin * half_angle_sin) * zoom
+        prev_right_px = (world_radius * math.sin(angle_offset)) * zoom
+        prev_surface_x = screen_center_x + prev_up_px * up_x + prev_right_px * right_x
+        prev_surface_y = screen_center_y + prev_up_px * up_y + prev_right_px * right_y
+        prev_bottom_px = min(prev_up_px - 10.0, ground_fill_depth)
+        prev_bottom_x = screen_center_x + prev_bottom_px * up_x + prev_right_px * right_x
+        prev_bottom_y = screen_center_y + prev_bottom_px * up_y + prev_right_px * right_y
 
-        for k in range(n):
-            delta = -alpha + (2.0 * alpha) * ((k + 1) * inv_n)
-            s_half = math.sin(0.5 * delta)
-            u1 = (r_minus_d - 2.0 * world_radius * s_half * s_half) * zoom
-            t1 = (world_radius * math.sin(delta)) * zoom
-            top1_x = half_w + u1 * ux + t1 * tx
-            top1_y = half_h + u1 * uy + t1 * ty
-            bot1_u = min(u1 - 10.0, u_bottom)
-            bot1_x = half_w + bot1_u * ux + t1 * tx
-            bot1_y = half_h + bot1_u * uy + t1 * ty
+        for segment_index in range(segment_count):
+            angle_offset = -visible_half_angle + (2.0 * visible_half_angle) * ((segment_index + 1) / segment_count)
+            half_angle_sin = math.sin(0.5 * angle_offset)
+            curr_up_px = (surface_offset_world - 2.0 * world_radius * half_angle_sin * half_angle_sin) * zoom
+            curr_right_px = (world_radius * math.sin(angle_offset)) * zoom
+            curr_surface_x = screen_center_x + curr_up_px * up_x + curr_right_px * right_x
+            curr_surface_y = screen_center_y + curr_up_px * up_y + curr_right_px * right_y
+            curr_bottom_px = min(curr_up_px - 10.0, ground_fill_depth)
+            curr_bottom_x = screen_center_x + curr_bottom_px * up_x + curr_right_px * right_x
+            curr_bottom_y = screen_center_y + curr_bottom_px * up_y + curr_right_px * right_y
 
-            self._set_triangle(horizon_tris[2 * k], top0_x, top0_y, top1_x, top1_y, bot1_x, bot1_y)
-            self._set_triangle(horizon_tris[2 * k + 1], top0_x, top0_y, bot1_x, bot1_y, bot0_x, bot0_y)
-            top0_x, top0_y = top1_x, top1_y
-            bot0_x, bot0_y = bot1_x, bot1_y
+            self._set_triangle_points(horizon_triangles[2 * segment_index], prev_surface_x, prev_surface_y, curr_surface_x, curr_surface_y, curr_bottom_x, curr_bottom_y)
+            self._set_triangle_points(horizon_triangles[2 * segment_index + 1], prev_surface_x, prev_surface_y, curr_bottom_x, curr_bottom_y, prev_bottom_x, prev_bottom_y)
+            prev_surface_x, prev_surface_y = curr_surface_x, curr_surface_y
+            prev_bottom_x, prev_bottom_y = curr_bottom_x, curr_bottom_y
 
     def _predict_trajectory(self):
         return predict_trajectory(self.vessel, self.env, self.TRAJECTORY_STEPS, self.DELTA_STEPS)
@@ -332,21 +333,21 @@ class Game:
 
         earth_sx, earth_sy = self.camera.world_to_screen(self.env.earth.pos.x, self.env.earth.pos.y)
 
-        self._update_body_visual(
+        self._update_planet_visual(
             self.atmosphere_shape,
-            self.atmosphere_horizon,
+            self.atmosphere_horizon_triangles,
             self.env.earth.pos,
             self.env.earth.radius + self.env.earth.atmosphere_height,
         )
-        self._update_body_visual(
+        self._update_planet_visual(
             self.earth_shape,
-            self.earth_horizon,
+            self.earth_horizon_triangles,
             self.env.earth.pos,
             self.env.earth.radius,
         )
-        self._update_body_visual(
+        self._update_planet_visual(
             self.moon_shape,
-            self.moon_horizon,
+            self.moon_horizon_triangles,
             self.env.moon.pos,
             self.env.moon.radius,
         )
@@ -379,27 +380,27 @@ class Game:
         rocket_height_world = self.env.real_to_world_distance(self.vessel.height)
         rocket_width_world = self.env.real_to_world_distance(self.vessel.radius * 2.0)
 
-        true_height_px = rocket_height_world * self.camera.zoom
-        scaled_height = max(8.0, true_height_px)
+        actual_rocket_height_px = rocket_height_world * self.camera.zoom
+        scaled_height = max(8.0, actual_rocket_height_px)
         scaled_width = max(4.0, rocket_width_world * self.camera.zoom)
         half_width = scaled_width / 2.0
 
-        back_offset = min(0.5 * scaled_height, 0.5 * true_height_px)
-        front_offset = scaled_height - back_offset
+        base_offset_px = min(0.5 * scaled_height, 0.5 * actual_rocket_height_px)
+        tip_offset_px = scaled_height - base_offset_px
 
         forward_x = math.cos(self.vessel.heading)
         forward_y = math.sin(self.vessel.heading)
         side_x = -forward_y
         side_y = forward_x
 
-        base_cx = rocket_sx - forward_x * back_offset
-        base_cy = rocket_sy - forward_y * back_offset
-        base_left_x = base_cx - side_x * half_width
-        base_left_y = base_cy - side_y * half_width
-        base_right_x = base_cx + side_x * half_width
-        base_right_y = base_cy + side_y * half_width
-        tip_x = rocket_sx + forward_x * front_offset
-        tip_y = rocket_sy + forward_y * front_offset
+        base_center_x = rocket_sx - forward_x * base_offset_px
+        base_center_y = rocket_sy - forward_y * base_offset_px
+        base_left_x = base_center_x - side_x * half_width
+        base_left_y = base_center_y - side_y * half_width
+        base_right_x = base_center_x + side_x * half_width
+        base_right_y = base_center_y + side_y * half_width
+        tip_x = rocket_sx + forward_x * tip_offset_px
+        tip_y = rocket_sy + forward_y * tip_offset_px
 
         self.rocket_visual.position = (base_left_x, base_left_y)
         self.rocket_visual.x2 = base_right_x

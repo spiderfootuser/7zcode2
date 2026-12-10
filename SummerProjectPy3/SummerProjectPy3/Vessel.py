@@ -9,6 +9,8 @@ class Vessel:
         x=0.0,
         y=0.0,
         mass=1000.0,  # kg
+        wet_mass=1000.0,  # kg
+        dry_mass=500.0,  # kg
         area=5.0,  # m^2
         cd=0.5,
         throttle=1.0,  # 0.0 to 1.0
