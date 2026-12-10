@@ -41,8 +41,7 @@ class Game:
         # wire Physics Engine and Vessel
         self.physics = PhysicsEngine(self.env)
         self.vessel = Vessel(x=0.0, y=0.0)
-        # Spawn the vessel's centre half_height above Earth's radius so its base
-        # rests flush on the surface.
+        # spawn vessel centre half_height above earth radius so base sits on the ground
         spawn_y = self.env.earth.radius + self.env.real_to_world_distance(self.vessel.half_height)
         self.vessel.pos = Vector2D(0.0, spawn_y)
         self.physics.add_body(self.vessel)
@@ -72,9 +71,10 @@ class Game:
         # zoom would put the whole planet inside a few pixels, so it needs to
         # be much higher to land on roughly the same on-screen size.
         self.camera = Camera(self.window, zoom=0.5)
+        # number of segments used to draw a curved horizon when zoomed right in
         self.horizon_segments = 48
 
-        # atmosphere circle (+ close-zoom horizon strip)
+        # atmosphere circle and close zoom horizon strip
         self.atmosphere_shape = shapes.Circle(
             x=0,
             y=0,
@@ -86,7 +86,7 @@ class Game:
         self.atmosphere_shape.opacity = 100  # glow
         self.atmosphere_horizon_triangles = self._create_horizon_triangles((41, 128, 185), opacity=100)
 
-        # terrain circle (+ close-zoom horizon strip)
+        # terrain circle and close zoom horizon strip
         self.earth_shape = shapes.Circle(
             x=0,
             y=0,
@@ -97,6 +97,7 @@ class Game:
         )
         self.earth_horizon_triangles = self._create_horizon_triangles((39, 174, 96))
 
+        # moon circle and close zoom horizon strip
         self.moon_shape = shapes.Circle(
             x=0,
             y=0,
@@ -161,7 +162,8 @@ class Game:
         )
 
     def _create_horizon_triangles(self, color, opacity=255):
-        # Pre-builds a reusable list of triangles for drawing a smooth horizon when zoomed in.
+        # pre builds triangles once so we can reuse them every frame for the close zoom horizon
+        # each segment is a quad made of 2 triangles
         triangles = []
         for _ in range(self.horizon_segments * 2):
             triangle = shapes.Triangle(0, 0, 0, 0, 0, 0, color=color, batch=self.batch)
@@ -172,13 +174,14 @@ class Game:
         return triangles
 
     def _hide_horizon_triangles(self, horizon_triangles):
-        # Hides all close-zoom horizon triangles for a planet.
+        # turns off all horizon triangles when zoomed out or off screen
         for triangle in horizon_triangles:
             if triangle.visible:
                 triangle.visible = False
 
     def _set_triangle_points(self, triangle, x1, y1, x2, y2, x3, y3):
-        # Moves a triangle's three screen corners and makes sure it is visible.
+        # sets the 3 screen corners of a triangle and shows it
+        # position must be set first because pyglet offsets x2 y2 x3 y3 from it
         triangle.position = (x1, y1)
         triangle.x2 = x2
         triangle.y2 = y2
@@ -188,13 +191,15 @@ class Game:
             triangle.visible = True
 
     def _update_planet_visual(self, circle_shape, horizon_triangles, body_pos, world_radius):
-        # Draws a planet as a normal circle when zoomed out, or a curved local horizon strip when zoomed in close.
+        # Picks how to draw a planet depending on zoom
+        # normal circle when zoomed out and a local curved strip when zoomed in close
         screen_width = float(self.window.width)
         screen_height = float(self.window.height)
         screen_center_x = screen_width * 0.5
         screen_center_y = screen_height * 0.5
         zoom = float(self.camera.zoom)
 
+        # find distance from camera to planet centre in world and screen pixels
         offset_x = body_pos.x - self.camera.x
         offset_y = body_pos.y - self.camera.y
         distance_to_center = math.hypot(offset_x, offset_y)
@@ -202,14 +207,14 @@ class Game:
         screen_distance = distance_to_center * zoom
         screen_view_radius = math.hypot(screen_center_x, screen_center_y) + 8.0
 
-        # Completely off-screen: hide everything
+        # off screen so hide both circle and horizon strip
         if screen_distance - screen_radius > screen_view_radius:
             if circle_shape.visible:
                 circle_shape.visible = False
             self._hide_horizon_triangles(horizon_triangles)
             return
 
-        # Zoomed out: the standard circle shape is accurate enough
+        # Zoomed out enough that the normal circle looks smooth
         if screen_radius <= 2000.0:
             circle_shape.x = screen_center_x + offset_x * zoom
             circle_shape.y = screen_center_y + offset_y * zoom
@@ -219,10 +224,11 @@ class Game:
             self._hide_horizon_triangles(horizon_triangles)
             return
 
+        # zoomed in so swap off the giant circle
         if circle_shape.visible:
             circle_shape.visible = False
 
-        # Camera is completely inside the circle (for example, inside Earth's atmosphere)
+        # Camera is fully inside the circle like inside earths atmosphere so fill whole screen with 2 triangles
         if screen_radius - screen_distance > screen_view_radius:
             self._set_triangle_points(horizon_triangles[0], 0.0, 0.0, screen_width, 0.0, screen_width, screen_height)
             self._set_triangle_points(horizon_triangles[1], 0.0, 0.0, screen_width, screen_height, 0.0, screen_height)
@@ -231,18 +237,20 @@ class Game:
                     triangle.visible = False
             return
 
-        # Zoomed in close: build a smooth curved strip only across the visible part of the horizon
+        # build local up and right directions from planet centre toward camera
         up_x = -offset_x / distance_to_center
         up_y = -offset_y / distance_to_center
         right_x = -up_y
         right_y = up_x
 
+        # figure out how wide an angle of the planet edge actually fits on screen
         padded_view_radius = screen_view_radius + 32.0
         visible_half_angle = math.asin(min(1.0, padded_view_radius / screen_radius))
         surface_offset_world = world_radius - distance_to_center
         ground_fill_depth = -padded_view_radius
         segment_count = self.horizon_segments
 
+        # Calculate the first point on the left edge of the visible horizon
         angle_offset = -visible_half_angle
         half_angle_sin = math.sin(0.5 * angle_offset)
         prev_up_px = (surface_offset_world - 2.0 * world_radius * half_angle_sin * half_angle_sin) * zoom
@@ -253,6 +261,7 @@ class Game:
         prev_bottom_x = screen_center_x + prev_bottom_px * up_x + prev_right_px * right_x
         prev_bottom_y = screen_center_y + prev_bottom_px * up_y + prev_right_px * right_y
 
+        # step across the visible arc and connect each pair of surface points down into a solid strip
         for segment_index in range(segment_count):
             angle_offset = -visible_half_angle + (2.0 * visible_half_angle) * ((segment_index + 1) / segment_count)
             half_angle_sin = math.sin(0.5 * angle_offset)
@@ -264,6 +273,7 @@ class Game:
             curr_bottom_x = screen_center_x + curr_bottom_px * up_x + curr_right_px * right_x
             curr_bottom_y = screen_center_y + curr_bottom_px * up_y + curr_right_px * right_y
 
+            # 2 triangles form one slice of ground under the curved surface
             self._set_triangle_points(horizon_triangles[2 * segment_index], prev_surface_x, prev_surface_y, curr_surface_x, curr_surface_y, curr_bottom_x, curr_bottom_y)
             self._set_triangle_points(horizon_triangles[2 * segment_index + 1], prev_surface_x, prev_surface_y, curr_bottom_x, curr_bottom_y, prev_bottom_x, prev_bottom_y)
             prev_surface_x, prev_surface_y = curr_surface_x, curr_surface_y
@@ -370,11 +380,9 @@ class Game:
                 0.1, float(self.moon_orbit_radius * self.camera.zoom))
             self.moon_orbit_shape.opacity = 160
 
-        # Update the triangular rocket geometry. vessel.pos is the rocket's
-        # centre (half_height above the base). At true scale, the base sits
-        # 0.5 * true_height behind vessel.pos; when zoomed out so the minimum
-        # pixel floor applies, keep back_offset clamped to 0.5 * true_height so
-        # the placeholder stands on the surface instead of dipping underground.
+        # update rocket triangle
+        # vessel pos is the rocket centre so base sits half height behind it when zoomed in
+        # When zoomed out to the 8px floor clamp base_offset_px so it stands on the surface instead of clipping in
         rocket_sx, rocket_sy = self.camera.world_to_screen(self.vessel.pos.x, self.vessel.pos.y)
 
         rocket_height_world = self.env.real_to_world_distance(self.vessel.height)
@@ -385,6 +393,7 @@ class Game:
         scaled_width = max(4.0, rocket_width_world * self.camera.zoom)
         half_width = scaled_width / 2.0
 
+        # distance from vessel centre to base and to tip
         base_offset_px = min(0.5 * scaled_height, 0.5 * actual_rocket_height_px)
         tip_offset_px = scaled_height - base_offset_px
 
@@ -393,6 +402,7 @@ class Game:
         side_x = -forward_y
         side_y = forward_x
 
+        # find the 3 triangle corners
         base_center_x = rocket_sx - forward_x * base_offset_px
         base_center_y = rocket_sy - forward_y * base_offset_px
         base_left_x = base_center_x - side_x * half_width

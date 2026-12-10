@@ -25,12 +25,11 @@ class Vessel:
         self.mass = float(mass)  # total mass in kg
         self.area = float(area)  # cross-sectional area facing wind in m^2
         self.cd = float(cd)  # drag coefficient (had to google)
-        # physical size, mainly so collision + rendering can use a real dimension
-        # instead of a screen-space guess. vessel.pos is the rocket's center,
-        # so its base sits half_height below pos along -heading.
+        # physical size so collision and rendering use real dimensions
+        # vessel pos is the centre of the rocket so half_height is centre to base
         self.height = float(height)  # m
-        self.half_height = self.height / 2.0  # m
-        self.radius = float(height) / 4.0  # rough body radius for collision
+        self.half_height = self.height / 2.0  # m centre to bottom of rocket
+        self.radius = float(height) / 4.0  # rough half width of body
         # orientation & propulsion
         self.heading = (math.pi / 2.0)  # THIS USES RADIANS (0 = STRAIGHT-RIGHT) (pi / 2 STRAIGHT-UP)
         self.throttle = float(throttle)  # 0.0 to 1.0, percentage of thrust applied

@@ -183,9 +183,8 @@ class PhysicsEngine:
             rel_pos = rel_pos + rel_vel * dt
             r_mag_new = rel_pos.magnitude()
 
-            # surface collision, ground restraint
-            # vessel.pos is the rocket's centre, so offset ground_radius by its
-            # half_height (world units) so the base sits flush on the surface.
+            # surface collision and ground restraint
+            # Vessel pos is at the centre so lift ground_radius by half_height so the base rests on the surface
             ground_offset = getattr(body, "half_height", body.radius)
             ground_radius = primary_body.radius + self.env.real_to_world_distance(ground_offset)
 
